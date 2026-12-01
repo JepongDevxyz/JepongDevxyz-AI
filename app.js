@@ -819,22 +819,23 @@ function renderMessages(){
 function assistantHtml(s,m){
   let h='<div class="msg asst" data-mid="'+m.id+'">';
   /* ChatGPT-style LIVE-ONLY chain, BARE PLAIN LINES (2026-12-01): while a
-     reply streams, the chain is only plain step lines — one .think-step
-     line per visible filtered step, small muted grey text, no chrome at
-     all (no spinner, no icon, no rail, no checkmark, no header, no
-     chevron, no seconds); done and current steps look identical. When no
-     visible step has arrived yet, ONE line reads "Thinking". When the
-     stream ends (or is stopped) the chain is REMOVED ENTIRELY — no row,
-     no divider, no persistent collapsible — exactly like ChatGPT on
-     chatgpt.com, where the chain exists only while generating (5 live
-     chats, 2026-12-01: it appeared once, on a hard puzzle with Thinking
-     on, and vanished after completion). Backend activity is filtered by
+     reply streams, the chain is exactly ONE plain line — the LATEST
+     visible filtered step, small muted grey text, no chrome at all (no
+     spinner, no icon, no rail, no checkmark, no header, no chevron, no
+     seconds). A new step REPLACES the previous line (latest wins, her
+     word "isang linya lang", 2026-12-01). When no visible step has
+     arrived yet, the single line reads "Thinking". When the stream ends
+     (or is stopped) the chain is REMOVED ENTIRELY — no row, no divider,
+     no persistent collapsible — exactly like ChatGPT on chatgpt.com,
+     where the chain exists only while generating (5 live chats,
+     2026-12-01: it appeared once, on a hard puzzle with Thinking on,
+     and vanished after completion). Backend activity is filtered by
      KIND (isInternalStep): only kind 'tool'/'web' can surface a step —
      commentary, planned-trace research, process/route/generate/test/
      provider internals are hidden no matter the label — and repeated
-     tool calls are normalized ("… — done" stripped) and deduped into
-     ONE line. The model's own [[JD_WORK_NOTE]] progress notes are
-     filtered the same way. */
+     tool calls are normalized ("… — done" stripped) and deduped, so the
+     latest visible label is the one line shown. The model's own
+     [[JD_WORK_NOTE]] progress notes are filtered the same way. */
   if(m.pending){
     const steps=(m.activity||[]).filter(a=>!isInternalStep(a));
     const notes=(m.workNotes||[]).filter(n=>!isInternalStep(n)).map(n=>({label:n,state:'completed'}));
@@ -851,8 +852,11 @@ function assistantHtml(s,m){
       seen.add(label);
       uniq.unshift({label:label, state:allSteps[i].state});
     }
-    const lines=uniq.length?uniq.map(st=>shortStep(st.label)):['Thinking'];
-    h+='<div class="think-row">'+lines.map(l=>'<div class="think-step">'+esc(l)+'</div>').join('')+'</div>';
+    /* ONE LINE ONLY (2026-12-01, her word "isang linya lang"): of all
+       visible steps show ONLY the latest — a new step REPLACES the
+       previous line instead of stacking under it. */
+    const line=uniq.length?shortStep(uniq[uniq.length-1].label):'Thinking';
+    h+='<div class="think-row"><div class="think-step">'+esc(line)+'</div></div>';
   }
   if(m.image){ h+='<div class="img-card"><img src="'+esc(m.image)+'" alt="Generated image"></div>'; }
   if(m.text){ h+='<div class="msg-asst">'+mdToHtml(stripSourcesBlock(m.text))+'</div>'; }
