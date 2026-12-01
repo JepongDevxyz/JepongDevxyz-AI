@@ -231,6 +231,7 @@ let searchQuery='';
 let collapsedSecs={chats:false,projects:false,archived:false}; /* sidebar section collapse (Grok parity) */
 let attachments=[];
 let streaming=false, aborter=null;
+let thinkOnce=false; /* ChatGPT-style one-shot Thinking: armed from the "+" menu for the NEXT send only — never the stored default mode */
 let stickToBottom=true;
 let activeMenu=null;
 let suppressMenuClose=false;
@@ -441,15 +442,33 @@ function absorbWorkNotes(asst,chunk){
   asst.text=(asst.text||'')+out;
 }
 function isInternalStep(a){
-  /* Backend activity labels that expose internals — provider/model names and
-     the "Connecting to …" line — never reach the UI. Round 3: the audit /
-     verification lines ("Checked the response against your request", "2
-     static checks passed", "Response complete in …s") are server-side
-     self-checks, not work the user asked to see — Grok's expanded thinking
-     shows no step lines at all, so these go too. */
-  const l=String((a&&a.label)||'');
+  /* Kind-gated filter (2026-12-01, REAL backend evidence): the live
+     backend emits its whole internal work trace as activity events —
+     commentary sentences ("I'll search the web for…"), planned-trace
+     research items ("Wikipedia results retrieved"), process/route/
+     generate audit internals ("Cross-checking requirements…",
+     "Finalizing the response for: …"), provider lines — and the old
+     label list never anticipated those kinds, so they ALL leaked into
+     the chain (12 plain lines at once on a real "search the web for
+     cats" run, backend-events.log). Only real tool work is ever a
+     visible step: kind 'tool' or kind 'web'. Every other kind is hidden
+     no matter the label. The label safety nets below stay as a second
+     layer for label-only inputs (bare strings — [[JD_WORK_NOTE]] notes
+     have no kind) and for a future label variant: no seconds ever, no
+     provider/audit names, no "Checking…" audit lines, and the old
+     plan-phase verb inventory (now also in past tense — "synthesized",
+     "structured", "executed", "finalized" — plus "cross-checking").
+     Accepts an activity object or a bare label string (work notes are
+     strings, and have no kind). */
+  const l=String((a&&a.label)||(typeof a==='string'?a:''));
   if(!l.trim()) return true;
-  return /connecting to|apinex|bailu|deepseek|gemini|\bglm\b|gpt-6|minimax|qwen|kimi|muse-spark|provider|model not found|audit|static check|response complete|checked the response|response structure|^thinking$/i.test(l);
+  if(/\b\d+(?:\.\d+)?\s*(?:s|sec|secs|second|seconds)\b/i.test(l)) return true;
+  if(/connecting to|apinex|bailu|deepseek|gemini|\bglm\b|gpt-6|minimax|qwen|kimi|muse-spark|provider|model not found|audit|static check|response complete|checked the response|response structure|^thinking$/i.test(l)) return true;
+  const k=(a&&typeof a==='object'&&a.kind)||'';
+  if(k==='tool'||k==='web') return false;
+  if(k) return true;
+  if(/^checking\b/i.test(l)) return true;
+  return /^(working through|working from|building|applying|implementing|synthesizing|synthesized|weighing|condensing|drafting|analyzing the relevant|translating while preserving|comparing the options|preparing|planning|planned|reviewing|structuring|structured|mapping|setting up|identifying|organizing|narrowing|tracing|executing|execute|finalizing|finalized|cross-checking)\b/i.test(l);
 }
 function shortStep(l){
   const s=String(l||'').trim();
@@ -686,12 +705,6 @@ function openSession(id){
   try{ extra.lastSessionId=id; saveExtra(); }catch(e){}
   closeSidebarMobile(); renderAll(); restoreDraft();
   const cv=$('#chatView'); cv.scrollTop=cv.scrollHeight; stickToBottom=true; updateScrollBtn();
-  /* Backfill follow-up pills for the last reply of an older chat (replies
-     made before pills existed never got them; one silent call, then saved). */
-  if(os&&!streaming){
-    const lastAsst=[...os.messages].reverse().find(m=>m.role==='assistant'&&m.text&&!m.followups&&!m.pending&&!m.errorCard);
-    if(lastAsst){ const sid=os.id, mid=lastAsst.id; setTimeout(()=>{ requestFollowups(sid,mid).catch(()=>{}); },1200); }
-  }
 }
 function newChat(){
   currentId=null; showAllChats=false;
@@ -741,24 +754,32 @@ function renderAll(){
   $('#profileAvatar').textContent=(settings.profileName||'J')[0].toUpperCase();
   $('#topTitle').innerHTML='<span class="top-logo">'+J_MARK+'</span><span>'+esc(hasChat?(s.title||'New chat'):'JepongDevxyz AI')+'</span>';
   const pb=$('#privateBtn'); if(pb){ pb.classList.toggle('on', !!temporary); pb.setAttribute('aria-pressed', temporary?'true':'false'); }
-  $('#modelName').textContent=modelOf().tiny||modelOf().short||modelOf().name;
-  $('#modelMark').innerHTML=J_MARK;
-  $('#composerInput').placeholder='Ask anything...';
+  $('#composerInput').placeholder='Ask JepongDevxyz AI';
   renderSidebar(); renderMessages(); renderComposerState(); renderHomeSugg();
 }
-function renderComposerState(){
+function morphState(){
+  /* ChatGPT-style ONE morphing button (the #sendBtn element): voice while
+     the composer is empty, Send once there is text or an attachment, Stop
+     while a reply streams. Same position, same size, same blue circle
+     throughout — the icon is the only thing that changes. */
+  if(streaming) return 'stop';
   const input=$('#composerInput');
-  const hasText=input.value.trim().length>0||attachments.length>0;
-  /* Grok rule: ONE slot on the right. Empty composer (no text, no
-     attachments, not streaming) shows the Voice-mode waveform ONLY; the
-     Send arrow appears only once there is text or an attachment. */
-  /* Queued sends (Bug 1 fix): Send stays enabled while streaming so a tap
-     queues the message instead of dropping it — see sendQueue. */
-  $('#sendBtn').disabled=!hasText;
-  $('#sendBtn').hidden=!hasText;
-  $('#voiceBtn').hidden=streaming||hasText;
+  return (input.value.trim().length>0||attachments.length>0)?'send':'voice';
+}
+function renderComposerState(){
+  const state=morphState();
+  const btn=$('#sendBtn');
+  btn.hidden=false; btn.disabled=false;
+  btn.setAttribute('data-morph',state);
+  btn.setAttribute('aria-label',state==='stop'?'Stop':state==='send'?'Send':'Voice mode');
+  if(btn.dataset.morphIcon!==state){
+    btn.innerHTML=state==='stop'?'<span class="stop-sq"></span>':icon(state==='send'?'arrow-up':'audio-lines',18);
+    btn.dataset.morphIcon=state;
+  }
+  /* ChatGPT-style Thinking chip: a small grey brain next to "+" while
+     Thinking is armed for the NEXT send only; tapping it disarms. */
+  const chip=$('#thinkChip'); if(chip) chip.hidden=!thinkOnce;
   $('#micBtn').hidden=streaming;
-  $('#stopBtn').hidden=!streaming;
   const bar=$('#attachBar');
   if(attachments.length){
     bar.hidden=false;
@@ -791,37 +812,47 @@ function renderMessages(){
   box.querySelectorAll('[data-code-act]').forEach(b=>b.addEventListener('click',()=>codeAction(b)));
   box.querySelectorAll('[data-table-copy]').forEach(b=>b.addEventListener('click',()=>tableCopy(b)));
   box.querySelectorAll('[data-table-open]').forEach(b=>b.addEventListener('click',()=>tableOpen(b)));
-  box.querySelectorAll('[data-fu]').forEach(b=>b.addEventListener('click',()=>{ const t=b.getAttribute('data-fu-text'); if(t) sendMessage(t); }));
-  box.querySelectorAll('.think-row').forEach(r=>r.addEventListener('click',()=>{ const steps=r.parentElement.querySelector('.think-steps'); if(steps) steps.hidden=!steps.hidden; const ch=r.querySelector('.think-chev'); if(ch) ch.innerHTML=icon(steps&&!steps.hidden?'chevron-up':'chevron-right',13); }));
   box.querySelectorAll('[data-src-open]').forEach(b=>b.addEventListener('click',()=>openSources(b.getAttribute('data-src-open'))));
   box.querySelectorAll('[data-src-chip]').forEach(c=>c.addEventListener('click',()=>openSources(c.getAttribute('data-src-chip'))));
   if(stickToBottom){ const cv=$('#chatView'); cv.scrollTop=cv.scrollHeight; }
 }
 function assistantHtml(s,m){
   let h='<div class="msg asst" data-mid="'+m.id+'">';
-  /* Grok-style thinking: one short step line at a time + a live seconds timer,
-     collapsing to "Thought for Ns". Backend activity is filtered — provider /
-     model names and the "Connecting to …" line never reach the UI — and the
-     model's own [[JD_WORK_NOTE]] progress notes are the step lines. */
-  const steps=(m.activity||[]).filter(a=>!isInternalStep(a));  const notes=(m.workNotes||[]).map(n=>({label:n,state:'completed'}));
-  const allSteps=steps.concat(notes);
-  const showThink=(m.thinkMode&&m.thinkMode!=='Fast')||allSteps.length>0;
-  if(showThink||m.thoughtStopped){
-    const live=!!m.pending;
-    const t0=m.streamStartedAt||m.createdAt||Date.now();
-    const t1=live?Date.now():(m.streamEndedAt||m.createdAt||t0);
-    const secs=Math.max(0,Math.round((t1-t0)/1000));
-    const hasTimes=!!(m.streamStartedAt||m.streamEndedAt);
-    const label=m.thoughtStopped?'Stopped':(live?('Working for '+secs+'s'):((hasTimes)?('Thought for '+secs+'s'):'Thought'));
-    const lastLine=live?(notes.length?notes[notes.length-1].label:(steps.length?steps[steps.length-1].label:'')):'';
-    h+='<div class="think-row" role="button">'+(live?'<span class="spin"></span>':'')+'<span class="think-label">'+esc(label)+'</span><span class="think-chev">'+icon('chevron-right',13)+'</span></div>';
-    if(live&&lastLine) h+='<div class="think-step-line">'+esc(shortStep(lastLine))+'</div>';
-    if(allSteps.length){
-      /* The full step list stays collapsed (tap the row to expand) — while
-         live it used to render open, so the latest step showed twice: once
-         in the single step line and once in the list. */
-      h+='<div class="think-steps" hidden>'+allSteps.map(a=>'<div class="think-step'+(a.state==='completed'?' done':'')+'"><span class="st-ic">'+(a.state==='completed'?icon('check',13):icon('gauge',13))+'</span><span>'+esc(shortStep(a.label||''))+(a.detail?'<span class="st-detail">'+esc(a.detail)+'</span>':'')+'</span></div>').join('')+'</div>';
+  /* ChatGPT-style LIVE-ONLY chain, BARE PLAIN LINES (2026-12-01): while a
+     reply streams, the chain is only plain step lines — one .think-step
+     line per visible filtered step, small muted grey text, no chrome at
+     all (no spinner, no icon, no rail, no checkmark, no header, no
+     chevron, no seconds); done and current steps look identical. When no
+     visible step has arrived yet, ONE line reads "Thinking". When the
+     stream ends (or is stopped) the chain is REMOVED ENTIRELY — no row,
+     no divider, no persistent collapsible — exactly like ChatGPT on
+     chatgpt.com, where the chain exists only while generating (5 live
+     chats, 2026-12-01: it appeared once, on a hard puzzle with Thinking
+     on, and vanished after completion). Backend activity is filtered by
+     KIND (isInternalStep): only kind 'tool'/'web' can surface a step —
+     commentary, planned-trace research, process/route/generate/test/
+     provider internals are hidden no matter the label — and repeated
+     tool calls are normalized ("… — done" stripped) and deduped into
+     ONE line. The model's own [[JD_WORK_NOTE]] progress notes are
+     filtered the same way. */
+  if(m.pending){
+    const steps=(m.activity||[]).filter(a=>!isInternalStep(a));
+    const notes=(m.workNotes||[]).filter(n=>!isInternalStep(n)).map(n=>({label:n,state:'completed'}));
+    /* Normalize + dedupe (2026-12-01, real backend): the same tool runs
+       several times in one reply ("Searching the live web" ×3, one per
+       call) and each completion re-labels it "… — done". Strip that
+       suffix for display AND for identity, keep the latest occurrence,
+       so repeated calls collapse into ONE plain line. */
+    const allSteps=steps.concat(notes);
+    const seen=new Set(), uniq=[];
+    for(let i=allSteps.length-1;i>=0;i--){
+      const label=String(allSteps[i].label||'').replace(/\s+[—–-]\s+done\s*$/i,'').trim();
+      if(!label||seen.has(label)) continue;
+      seen.add(label);
+      uniq.unshift({label:label, state:allSteps[i].state});
     }
+    const lines=uniq.length?uniq.map(st=>shortStep(st.label)):['Thinking'];
+    h+='<div class="think-row">'+lines.map(l=>'<div class="think-step">'+esc(l)+'</div>').join('')+'</div>';
   }
   if(m.image){ h+='<div class="img-card"><img src="'+esc(m.image)+'" alt="Generated image"></div>'; }
   if(m.text){ h+='<div class="msg-asst">'+mdToHtml(stripSourcesBlock(m.text))+'</div>'; }
@@ -843,11 +874,8 @@ function assistantHtml(s,m){
   }
   /* Grok puts the sources button and the action bar on ONE row. */
   if(footParts.length) h+='<div class="reply-foot">'+footParts.join('')+'</div>';
-  if(!m.pending){
-    if(Array.isArray(m.followups)&&m.followups.length){
-      h+='<div class="followups">'+m.followups.slice(0,2).map(f=>'<button type="button" class="followup-btn" data-fu="'+m.id+'" data-fu-text="'+esc(f)+'"><span>'+esc(f)+'</span></button>').join('')+'</div>';
-    }
-  }
+  /* ChatGPT has NO follow-up pills under a reply (verified live 2026-12-01
+     in 5 chats) — the pills were removed entirely 2026-12-01. */
   return h+'</div>';
 }
 function codeAction(btn){
@@ -968,7 +996,7 @@ function openSources(mid){
   openSheet('#sourcesDialog');
 }
 async function regenerate(s,m){
-  m.text=''; m.activity=[]; m.thoughtStopped=false; m.pending=true; m.thinkMode=settings.responseMode;
+  m.text=''; m.activity=[]; m.pending=true;
   const userMsg=[...s.messages].reverse().find(x=>x.role==='user');
   renderMessages();
   await streamInto(s,userMsg||{text:''},m,[]);
@@ -998,7 +1026,6 @@ function autosize(){
 }
 function setStreaming(on){
   streaming=on;
-  $('#stopBtn').hidden=!on; $('#sendBtn').hidden=on;
   renderComposerState();
 }
 let sendQueue=[]; /* Bug 1 fix: messages sent while a reply streams are queued, never dropped */
@@ -1006,6 +1033,11 @@ async function sendMessage(presetText){
   const input=$('#composerInput'); const text=(presetText!==undefined?presetText:input.value).trim();
   if(!text&&!attachments.length) return;
   const dk=draftKey(); /* capture before ensureSession can change currentId */
+  /* ChatGPT-style one-shot Thinking: the armed override applies to THIS
+     send only, then clears — the stored default never changes. The mode
+     travels with the message so a queued send keeps its override. */
+  const mode=thinkOnce?'Thinking':settings.responseMode;
+  thinkOnce=false;
   const s=ensureSession(text);
   const userMsg={id:uid(), role:'user', text, createdAt:Date.now(), attachments:attachments.map(a=>({name:a.name, kind:a.kind}))};
   const filePayload=attachments.slice();
@@ -1014,20 +1046,20 @@ async function sendMessage(presetText){
   attachments=[]; renderAttachBar();
   if(presetText===undefined){ input.value=''; autosize(); renderComposerState(); delete drafts[dk]; saveJSON(DRAFT_KEY, drafts); }
   renderAll();
-  if(streaming){ sendQueue.push({s,userMsg,filePayload,tool}); addPending(s.id,userMsg.id,tool,filePayload); return; }
+  if(streaming){ sendQueue.push({s,userMsg,filePayload,tool,mode}); addPending(s.id,userMsg.id,tool,filePayload); return; }
   if(tool==='image'){ try{ await runImageGeneration(s,userMsg); }finally{ drainSendQueue(); } return; }
-  try{ await runChatStream(s,userMsg,filePayload); }finally{ drainSendQueue(); }
+  try{ await runChatStream(s,userMsg,filePayload,mode); }finally{ drainSendQueue(); }
 }
 function drainSendQueue(){
   if(streaming||!sendQueue.length) return;
   const next=sendQueue.shift();
   if(!getSession(next.s.id)){ clearPending(next.userMsg.id); drainSendQueue(); return; }
   if(next.tool==='image'){ runImageGeneration(next.s,next.userMsg).then(drainSendQueue,drainSendQueue); return; }
-  runChatStream(next.s,next.userMsg,next.filePayload).then(drainSendQueue,drainSendQueue);
+  runChatStream(next.s,next.userMsg,next.filePayload,next.mode).then(drainSendQueue,drainSendQueue);
 }
 let activeTool=null;
-async function runChatStream(s,userMsg,filePayload){
-  const asst={id:uid(), role:'assistant', text:'', createdAt:Date.now(), activity:[], pending:true, thinkMode:settings.responseMode};
+async function runChatStream(s,userMsg,filePayload,mode){
+  const asst={id:uid(), role:'assistant', text:'', createdAt:Date.now(), activity:[], pending:true};
   s.messages.push(asst); renderMessages();
   if(!temporary) addPending(s.id,userMsg.id,null,filePayload);
   /* Title sooner: the summary title used to wait for the whole reply, so the
@@ -1035,13 +1067,13 @@ async function runChatStream(s,userMsg,filePayload){
      The title call retries itself while a stream is running, so scheduling it
      now lands the real title as soon as the stream ends. */
   if(!temporary&&s.titleAutoPending&&!s.titleRequested){ const sid=s.id; setTimeout(()=>{ generateTitle(sid).catch(()=>{}); },1500); }
-  await streamInto(s,userMsg,asst,filePayload);
+  await streamInto(s,userMsg,asst,filePayload,mode);
 }
-async function streamInto(s,userMsg,asst,filePayload){
+async function streamInto(s,userMsg,asst,filePayload,mode){
   setStreaming(true); aborter=('AbortController' in window)?new AbortController():null;
-  asst.thinkMode=settings.responseMode; asst.thoughtStopped=false; asst.textReceived=false;
-  asst.streamStartedAt=Date.now();
+  asst.textReceived=false;
   const thinkTick=setInterval(()=>{ if(getSession(s.id)===s&&asst.pending) paintAssistant(s,asst); },1000);
+  const effMode=mode||settings.responseMode; /* one-shot Thinking override, else the stored default */
   const web=!!settings.webSearch&&settings.advancedEnabled!==false&&settings.advanced.webSearchAdv;
   const body={ message:userMsg.text, history:historyFor(s,userMsg.id), files:filePayload||[],
     provider:settings.provider, model:settings.model, mode:'general',
@@ -1049,7 +1081,7 @@ async function streamInto(s,userMsg,asst,filePayload){
     autoFallback:true, smartRouter:false, activityStream:true, autoTools:settings.toolsEnabled,
     clientTimeZone:(Intl&&Intl.DateTimeFormat&&Intl.DateTimeFormat().resolvedOptions().timeZone)||'Asia/Manila',
     clientUtcOffsetMinutes:-new Date().getTimezoneOffset(),
-    personalization:Object.assign(buildPersonalization(),{intelligence:EFFORT[settings.responseMode]||'Medium', fastAnswers:settings.responseMode==='Fast', advancedWebSearch:web}) };
+    personalization:Object.assign(buildPersonalization(),{intelligence:EFFORT[effMode]||'Medium', fastAnswers:effMode==='Fast', advancedWebSearch:web}) };
   trackRequest('chat');
   try{
     const res=await fetch('/api/chat',{method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal:aborter?aborter.signal:undefined});
@@ -1066,12 +1098,12 @@ async function streamInto(s,userMsg,asst,filePayload){
     }
   }catch(err){
     if(err&&err.name==='AbortError'){
-      if(!asst.textReceived&&!asst.text){ asst.thoughtStopped=true; asst.text=''; }
+      if(!asst.textReceived&&!asst.text){ asst.text=''; }
       else asst.text+=(asst.text?'\n\n':'')+'_Stopped._';
     }
     else { asst.text=(asst.text?asst.text+'\n\n':'')+'⚠ '+(err&&err.message?err.message:'Something went wrong.'); asst.activity.push({label:'Request failed', state:'error', detail:String(err&&err.message||err), at:Date.now()}); }
   }finally{
-    asst.streamEndedAt=Date.now(); try{ clearInterval(thinkTick); }catch(e){}
+    try{ clearInterval(thinkTick); }catch(e){}
     asst.text=cleanAssistantText(asst.text);
     asst.pending=false;
     s.updatedAt=Date.now(); if(!temporary) saveSessions();
@@ -1081,9 +1113,6 @@ async function streamInto(s,userMsg,asst,filePayload){
     if(settings.interface.autoCopy&&asst.text) copyText(asst.text);
     if(!temporary&&s.titleAutoPending&&!s.titleRequested&&s.messages.length===2&&s.messages[0].role==='user'&&asst.text&&!asst.activity.some(a=>a.state==='error')&&getSession(s.id)===s){
       const sid=s.id; setTimeout(()=>{ generateTitle(sid).catch(()=>{}); },3000);
-    }
-    if(!temporary&&asst.text&&!asst.activity.some(a=>a.state==='error')&&getSession(s.id)===s){
-      const sid=s.id, mid=asst.id; setTimeout(()=>{ requestFollowups(sid,mid).catch(()=>{}); },1200);
     }
   }
 }
@@ -1117,8 +1146,6 @@ function paintAssistant(s,asst){
   fresh.querySelectorAll('[data-code-act]').forEach(b=>b.addEventListener('click',()=>codeAction(b)));
   fresh.querySelectorAll('[data-table-copy]').forEach(b=>b.addEventListener('click',()=>tableCopy(b)));
   fresh.querySelectorAll('[data-table-open]').forEach(b=>b.addEventListener('click',()=>tableOpen(b)));
-  fresh.querySelectorAll('[data-fu]').forEach(b=>b.addEventListener('click',()=>{ const t=b.getAttribute('data-fu-text'); if(t) sendMessage(t); }));
-  fresh.querySelectorAll('.think-row').forEach(r=>r.addEventListener('click',()=>{ const steps=r.parentElement.querySelector('.think-steps'); if(steps) steps.hidden=!steps.hidden; }));
   fresh.querySelectorAll('[data-src-open]').forEach(b=>b.addEventListener('click',()=>openSources(b.getAttribute('data-src-open'))));
   fresh.querySelectorAll('[data-src-chip]').forEach(c=>c.addEventListener('click',()=>openSources(c.getAttribute('data-src-chip'))));
   if(stickToBottom){ const cv=$('#chatView'); cv.scrollTop=cv.scrollHeight; }
@@ -1156,36 +1183,6 @@ async function generateTitle(sessionId){
     let unique=t, n=2;
     while(sessions.some(x=>x.id!==s.id&&(x.title||'').toLowerCase()===unique.toLowerCase())){ unique=t+' '+n; n++; }
     s.title=unique; s.updatedAt=Date.now(); saveSessions(); renderSidebar(); const cur=curSession(); if(cur&&cur.id===s.id) $('#topTitle').innerHTML='<span class="top-logo">'+J_MARK+'</span><span>'+esc(unique)+'</span>'; }
-}
-async function requestFollowups(sessionId,mid){
-  /* Grok shows two follow-up pills under a reply. Ours are generated by the
-     model (same lightweight title-call pattern); if the call fails or returns
-     nothing usable, no pills render — never a fake suggestion. */
-  const s=getSession(sessionId); if(!s) return;
-  const m=s.messages.find(x=>x.id===mid); if(!m||m.followups||m.pending||!m.text) return;
-  if(streaming) return;
-  const fast=MODELS[0];
-  const u=[...s.messages].reverse().find(x=>x.role==='user');
-  if(!u) return;
-  const prompt='Suggest 2 short follow-up questions the user might ask next IN THIS APP. Only suggest things this app can actually do: answer questions, write text or code, translate, solve math, explain its own features and models, or discuss an attached file or image. Never suggest directions, weather, maps, locations, news, or anything needing live data, an account, or tools this app does not have. Reply with only the two questions, one per line, no numbering, no quotes.\n\nUser: '+String(u.text||'').slice(0,400)+'\nAssistant: '+String(m.text||'').slice(0,400);
-  let text='';
-  try{
-    const res=await fetch('/api/chat',{method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ message:prompt, history:[], files:[], provider:fast.provider, model:fast.id, mode:'general', customPrompt:'You suggest follow-up questions. Reply with only the questions.', webSearch:false, forceWebSearch:false, autoFallback:false, smartRouter:false, activityStream:false, autoTools:false, personalization:{intelligence:'Instant', fastAnswers:true} })});
-    const ct=(res.headers&&res.headers.get&&res.headers.get('content-type'))||'';
-    if(res.body&&res.body.getReader&&ct.includes('text/event-stream')){
-      const reader=res.body.getReader(); const decoder=('TextDecoder' in window)?new TextDecoder():null; let buf='';
-      const drain=block=>{ block.split('\n').forEach(line=>{ if(line.startsWith('data:')){ try{ const o=JSON.parse(line.slice(5).trim()); if(o&&typeof o.text==='string') text+=o.text; }catch(e){} } }); };
-      for(;;){ const {done,value}=await reader.read(); if(done) break; buf+=decoder?decoder.decode(value,{stream:true}):String(value);
-        let idx; while((idx=buf.indexOf('\n\n'))>=0){ const block=buf.slice(0,idx); buf=buf.slice(idx+2); drain(block); } }
-      if(buf.trim()) drain(buf);
-    } else {
-      const raw=await res.text(); let data=null; try{ data=JSON.parse(raw); }catch(e){}
-      text=(data&&typeof data==='object'?(data.text||data.reply||data.message||data.content||''):raw)||'';
-    }
-  }catch(e){ return; }
-  text=cleanAssistantText(text);
-  const qs=text.split('\n').map(l=>l.replace(/^\s*(?:[-*•\d.)\]]+\s*)/,'').replace(/^["“”']+|["“”']+$/g,'').trim()).filter(l=>l.length>3&&l.length<=90&&/\?$/.test(l)).slice(0,2);
-  if(qs.length){ m.followups=qs; s.updatedAt=Date.now(); saveSessions(); if(curSession()&&curSession().id===s.id) renderMessages(); }
 }
 async function runImageGeneration(s,userMsg){
   const asst={id:uid(), role:'assistant', text:'', createdAt:Date.now(), activity:[], pending:true};
@@ -1436,8 +1433,8 @@ function openPlusMenu(){
     {icon:'image',label:'Choose from library',onClick:()=>pickFile('library')},
     {icon:'zap',label:'Create image',onClick:()=>{ activeTool='image'; openSheet('#imageSheet'); setTimeout(()=>$('#imagePrompt').focus(),60); }},
     {icon:'globe',label:'Search the web',checked:!!settings.webSearch,onClick:()=>{ settings.webSearch=!settings.webSearch; saveSettings(); renderComposerState(); toast(settings.webSearch?'Web search on':'Web search off'); }},
-    {icon:'brain',label:'Think',checked:settings.responseMode==='Thinking',onClick:()=>{ settings.responseMode=settings.responseMode==='Thinking'?'Auto':'Thinking'; saveSettings(); renderComposerState(); toast(settings.responseMode==='Thinking'?'Thinking mode on':'Thinking mode off'); }},
-    {icon:'wrench',label:'Build',onClick:()=>openModelSheet()}
+    {icon:'brain',label:'Thinking',sub:'For detailed answers',checked:thinkOnce,onClick:()=>{ thinkOnce=!thinkOnce; renderComposerState(); toast(thinkOnce?'Thinking for this message':'Thinking off'); }},
+    {icon:'layers',label:'Model',sub:modelOf().name,onClick:()=>openModelSheet()}
   ], {above:true});
 }
 function openAttachSheet(){ renderComposerState(); openSheet('#attachSheet'); }
@@ -1456,6 +1453,7 @@ const SETTING_ROWS=[
  {key:'account', icon:'user', label:'Account', value:()=>''},
  {key:'appearance', icon:'monitor', label:'Appearance', value:()=>cap(settings.theme||'light')},
  {key:'behavior', icon:'brain', label:'Behavior', value:()=>cap(settings.responseMode||'Auto')},
+ {key:'model', icon:'layers', label:'Model', value:()=>modelOf().name},
  {key:'voice', icon:'volume-2', label:'Voice', value:()=>voiceLabel()},
  {key:'data', icon:'shield', label:'Data controls', value:()=>''},
  {key:'subscription', icon:'zap', label:'Subscription', value:()=>'Free'},
@@ -1497,6 +1495,7 @@ function renderSettingsPage(){
     body.querySelectorAll('[data-set]').forEach(b=>b.addEventListener('click',()=>{
       const k=b.getAttribute('data-set');
       if(k==='signout'){ signOut(); return; }
+      if(k==='model'){ $('#settingsPage').hidden=true; settingsPageKey='list'; openModelSheet(); return; }
       settingsPageKey=k; renderSettingsPage();
     }));
     return;
@@ -1508,7 +1507,7 @@ function renderSettingsPage(){
       +'<div class="set-card">'
       +'<div class="set-toggle-row"><div class="set-toggle-text"><h3>Wrap long code blocks</h3><p>Wrap long lines in code blocks by default.</p></div><button id="wrapCodeSw" class="switch'+(settings.interface.wrapCode?' on':'')+'" type="button" aria-label="Wrap long code blocks"></button></div>'
       +'<div class="set-toggle-row"><div class="set-toggle-text"><h3>Reduce motion</h3></div><button id="reduceMotionSw" class="switch'+(settings.interface.reduceMotion?' on':'')+'" type="button" aria-label="Reduce motion"></button></div>'
-      +'<div class="set-toggle-row"><div class="set-toggle-text"><h3>Show suggestions</h3><p>Starter prompts on new chats and follow-ups under replies.</p></div><button id="showSuggSw" class="switch'+(settings.interface.showSuggestions!==false?' on':'')+'" type="button" aria-label="Show suggestions"></button></div>'
+      +'<div class="set-toggle-row"><div class="set-toggle-text"><h3>Show suggestions</h3><p>Starter prompts on new chats.</p></div><button id="showSuggSw" class="switch'+(settings.interface.showSuggestions!==false?' on':'')+'" type="button" aria-label="Show suggestions"></button></div>'
       +'</div>'
       +'<button class="upgrade-band sticky" id="appearanceUpgrade"><span><span class="ub-title">Premium</span><span class="ub-sub">Unlock extended capabilities</span></span><span class="ub-pill">Upgrade</span></button>';
     body.querySelector('#themeRow').addEventListener('click',e=>{
@@ -1719,7 +1718,6 @@ function openInfoPage(key){
 /* ---------- wiring / init ---------- */
 function wire(){
   hydrateIcons(document);
-  $('#modelMark').innerHTML=J_MARK;
   $('#menuBtn').addEventListener('click',()=>{ $('#sidebar').classList.add('open'); $('#scrim').hidden=false; });
   $('#scrim').addEventListener('click',closeSidebarMobile);
   $('#newChatBtn').addEventListener('click',newChat);
@@ -1762,12 +1760,33 @@ function wire(){
   input.addEventListener('keydown',e=>{
     if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); sendMessage(); }
   });
-  $('#sendBtn').addEventListener('click',()=>sendMessage());
-  $('#stopBtn').addEventListener('click',()=>{ if(aborter){ try{ aborter.abort(); }catch(e){} } });
-  $('#modelBtn').addEventListener('click',openModelSheet);
+  /* ChatGPT-style composer extras, created here so index.html stays
+     untouched: the Thinking chip next to "+" and the disclaimer line
+     directly above the composer. */
+  const thinkChip=document.createElement('button');
+  thinkChip.id='thinkChip'; thinkChip.type='button'; thinkChip.className='think-chip'; thinkChip.hidden=true;
+  thinkChip.setAttribute('aria-label','Remove Thinking');
+  thinkChip.innerHTML=icon('brain',16);
+  thinkChip.addEventListener('click',()=>{ thinkOnce=false; renderComposerState(); });
+  $('#composer').insertBefore(thinkChip, $('#composerInput'));
+  /* The composer model button is retired (the picker moved into the "+"
+     menu) — clear its stale label so no model name ever shows in the
+     composer. */
+  const retiredModelName=$('#modelName'); if(retiredModelName) retiredModelName.textContent='';
+  const note=document.createElement('div');
+  note.id='composerNote'; note.className='composer-note';
+  note.textContent='JepongDevxyz AI can make mistakes. Check important info.';
+  $('#composerDock').insertBefore(note, $('#composer'));
+  /* ONE morphing button (#sendBtn): voice -> Send -> Stop, same spot and
+     size; the click dispatches on the current state. */
+  $('#sendBtn').addEventListener('click',()=>{
+    const st=morphState();
+    if(st==='stop'){ if(aborter){ try{ aborter.abort(); }catch(e){} } return; }
+    if(st==='send'){ sendMessage(); return; }
+    openVoiceMode();
+  });
   $('#plusBtn').addEventListener('click',openPlusMenu);
   $('#micBtn').addEventListener('click',toggleVoice);
-  $('#voiceBtn').addEventListener('click',openVoiceMode);
   $('#vmStop').addEventListener('click',closeVoiceMode);
   $('#vmMic').addEventListener('click',()=>{
     vmMuted=!vmMuted;

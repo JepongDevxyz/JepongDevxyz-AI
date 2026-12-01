@@ -147,15 +147,8 @@ html[data-theme="dark"] .tk-k{color:#c678dd}html[data-theme="dark"] .tk-s{color:
 .msg-asst th,.msg-asst td{border:1px solid var(--line);padding:7px 10px;text-align:left}
 .msg-asst th{background:var(--chip);font-weight:600}
 .msg-asst img{max-width:100%;border-radius:12px}
-.think-row{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:14px;padding:2px 0 6px;cursor:pointer;border-bottom:1px solid var(--line);margin-bottom:2px}
-.think-row .spin{width:15px;height:15px;border:2px solid var(--line);border-top-color:var(--muted);border-radius:50%;animation:spin 1s linear infinite;flex:none}
-@keyframes spin{to{transform:rotate(360deg)}}
-.think-row .think-label{flex:1}
-.think-steps{margin:2px 0 6px 4px;padding:6px 0 6px 12px;border-left:2px solid var(--line);display:flex;flex-direction:column;gap:6px}
-.think-step{font-size:13.5px;color:var(--muted);display:flex;gap:8px;align-items:baseline}
-.think-step .st-ic{flex:none}
-.think-step.done{color:var(--ink)}
-.think-step .st-detail{display:block;font-size:12.5px;color:var(--muted)}
+.think-row{display:flex;flex-direction:column;gap:2px;margin:0 0 6px;padding:0}
+.think-step{font-size:13.5px;color:var(--muted)}
 .action-bar{display:flex;align-items:center;gap:2px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 .action-bar button{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:13px;padding:5px 7px;border-radius:8px}
 .action-bar button:hover{background:var(--chip);color:var(--ink)}
@@ -166,10 +159,9 @@ html[data-theme="dark"] .tk-k{color:#c678dd}html[data-theme="dark"] .tk-s{color:
 .reply-foot .sources-btn{flex:none}
 .reply-foot .src-chip{flex:none;margin:0}
 .reply-foot .action-bar{flex:none;overflow:visible;margin:0}
-/* Grok parity additions: menu timestamp header, live think step line,
-   home suggestion rows, follow-up pills, sidebar Show more. */
+/* Grok parity additions: menu timestamp header, home suggestion rows,
+   follow-up pills, sidebar Show more. */
 .menu-head{padding:10px 12px 6px;font-size:12.5px;color:var(--muted);text-align:center}
-.think-step-line{font-size:13.5px;color:var(--muted);padding:0 0 4px 23px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Grok-style warning toasts: white card at the top with an X, not the black
    pill. Used for microphone denials (and the dictation-settings follow-up). */
 .warn-stack{position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:120;display:flex;flex-direction:column;gap:8px;width:min(92vw,420px)}
@@ -184,16 +176,11 @@ html[data-theme="dark"] .tk-k{color:#c678dd}html[data-theme="dark"] .tk-s{color:
 /* Appearance toggles: wrap long code blocks instead of scrolling, reduce motion. */
 .wrap-code .code-body{overflow-x:hidden}
 .wrap-code .code-body code{white-space:pre-wrap;overflow-wrap:anywhere}
-.reduce-motion .spin{animation:none!important}
 .reduce-motion *{transition-duration:.01ms!important}
 .home-sugg{display:flex;flex-direction:column;gap:2px;margin:18px auto 0;max-width:520px;padding:0 16px}
 .home-sugg button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font-size:15px;color:var(--muted);padding:11px 12px;border-radius:12px}
 .home-sugg button:hover{background:var(--chip)}
 .home-sugg button .sugg-ic{color:var(--muted);flex:none;display:inline-flex}
-.followups{display:flex;flex-direction:column;gap:8px;margin:10px 0 4px}
-.followup-btn{display:flex;align-items:center;gap:8px;text-align:left;font-size:14px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
-.followup-btn:hover{background:var(--chip)}
-.followup-btn .fu-play{color:var(--accent);flex:none;display:inline-flex}
 .sb-more{display:block;width:100%;text-align:left;font-size:13.5px;color:var(--muted);padding:8px 12px;border-radius:8px}
 .sb-more:hover{background:var(--chip);color:var(--ink)}
 .err-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;font-size:14px}
@@ -207,26 +194,24 @@ html[data-theme="dark"] .tk-k{color:#c678dd}html[data-theme="dark"] .tk-s{color:
 
 /* ---------- composer ---------- */
 #composerDock{flex:none;padding:0 12px calc(8px + env(safe-area-inset-bottom));max-width:768px;width:100%;margin:0 auto}
-.composer{display:flex;align-items:flex-end;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:28px;padding:6px 8px;box-shadow:0 1px 4px rgba(17,17,16,.05)}
-.plus-btn{width:32px;height:32px;border-radius:50%;background:var(--chip);display:inline-flex;align-items:center;justify-content:center;color:var(--ink);flex:none}
+/* ChatGPT-style two-row composer pill (2026-12-01): top row is the text
+   input; bottom row is "+" + thin divider + (Thinking chip when armed) +
+   mic + the ONE morphing circular button. No model name anywhere in the
+   composer — the picker moved into the "+" menu. */
+.composer{display:grid;grid-template-columns:auto auto auto 1fr auto auto;grid-template-rows:auto auto;gap:4px 6px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:28px;padding:8px 10px;box-shadow:0 1px 4px rgba(17,17,16,.05)}
+.composer::after{content:'';grid-column:2;grid-row:2;width:1px;height:24px;background:var(--line);justify-self:center}
+#modelBtn,#voiceBtn,#stopBtn{display:none}
+.plus-btn{grid-column:1;grid-row:2;width:32px;height:32px;border-radius:50%;background:var(--chip);display:inline-flex;align-items:center;justify-content:center;color:var(--ink);flex:none}
 @media (hover:hover){.plus-btn:hover{background:var(--chip-active);color:var(--chip-active-ink)}}
-.model-btn{display:inline-flex;align-items:center;gap:5px;flex:none;padding:7px 6px;border-radius:10px;font-size:13px;font-weight:600;max-width:132px}
-.model-btn:hover{background:var(--chip)}
-.model-btn .model-mark{width:20px;height:20px;flex:none;color:var(--ink)}
-.model-btn .model-mark svg{width:20px;height:20px}
-.model-btn span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#composerInput{flex:1;min-width:0;border:0;outline:0;resize:none;background:none;font-size:16px;line-height:1.5;padding:7px 2px;max-height:140px}
+.think-chip{grid-column:3;grid-row:2;width:32px;height:32px;border-radius:50%;background:var(--chip);display:inline-flex;align-items:center;justify-content:center;color:var(--muted);flex:none}
+#composerInput{grid-column:1 / -1;grid-row:1;width:100%;min-width:0;border:0;outline:0;resize:none;background:none;font-size:16px;line-height:1.5;padding:4px 2px;max-height:140px}
 #composerInput::placeholder{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.voice-btn{width:32px;height:32px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--accent);flex:none;margin-right:4px}
-.voice-btn:hover{background:var(--chip)}
-.voice-btn.listening{background:var(--accent);color:var(--accent-ink)}
-.mic-btn{width:32px;height:32px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--ink);flex:none;margin-right:2px}
+.mic-btn{grid-column:5;grid-row:2;width:32px;height:32px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--ink);flex:none}
 .mic-btn:hover{background:var(--chip)}
 .mic-btn.listening{background:var(--accent);color:var(--accent-ink)}
-.send-btn{width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:inline-flex;align-items:center;justify-content:center;flex:none}
-.send-btn:disabled{background:var(--send-disabled);cursor:default}
-.send-btn.stop{background:var(--chip);color:var(--ink)}
+.send-btn{grid-column:6;grid-row:2;width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:inline-flex;align-items:center;justify-content:center;flex:none}
 .stop-sq{width:10px;height:10px;background:currentColor;border-radius:2px}
+.composer-note{text-align:center;font-size:12px;line-height:1.4;color:var(--muted);margin:0 0 6px;padding:0 8px}
 .attach-bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .attach-bar .att-chip{display:inline-flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:5px 10px;font-size:13px}
 .attach-bar .att-chip button{color:var(--muted);display:inline-flex}
@@ -369,12 +354,6 @@ html[data-theme="dark"] .tk-k{color:#c678dd}html[data-theme="dark"] .tk-s{color:
 /* ---------- toast ---------- */
 #toast{position:fixed;left:50%;bottom:132px;transform:translateX(-50%);background:var(--black-btn);color:var(--black-btn-ink);padding:9px 16px;border-radius:999px;font-size:13.5px;z-index:100;max-width:88vw;text-align:center;box-shadow:var(--shadow)}
 
-@media (max-width:420px){
-  /* 390px phones (incl. her Honor 400 5G, ~393 CSS px): the single-row
-     composer keeps the model button compact so the placeholder still fits. */
-  .model-btn{max-width:108px}
-  .model-btn .model-mark{display:none}
-}
 @media (min-width:1024px){
   #sidebar{position:static;transform:none;flex:none}
   #scrim{display:none}
